@@ -5962,7 +5962,8 @@ function createLifecycleModels(THREE) {
           + 0.38 * Math.exp(-(((u - 0.68) / 0.07) ** 2));
         w *= 1 - bites * v * v;
       }
-      return [(u - 0.5) * length, 0.10 * Math.sin(Math.PI * u) - 0.07 * v * v * edge, v * w];
+      const bend = Math.min(1, length / 2.45);
+      return [(u - 0.5) * length, bend * (0.10 * Math.sin(Math.PI * u) - 0.07 * v * v * edge), v * w];
     });
     for (let i = 0; i <= 48; i++) {
       for (let j = 0; j <= 12; j++) {
@@ -5979,7 +5980,7 @@ function createLifecycleModels(THREE) {
     g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
     g.setIndex(indices); g.computeVertexNormals();
     mesh(leafGroup, g, palette.leaf);
-    const raised = (u, v) => { const p = point(u, v); p[1] += 0.009; return p; };
+    const raised = (u, v) => { const p = point(u, v); p[1] += 0.003 + 0.006 * Math.min(1, length / 2.45); return p; };
     const veinScale = Math.max(0.35, length / 2.45);
     curve(leafGroup, Array.from({ length: 33 }, (_, i) => raised(i / 32, 0)), 0.009 * veinScale, palette.vein, 32);
     for (let i = 1; i <= 6; i++) {
@@ -5995,32 +5996,38 @@ function createLifecycleModels(THREE) {
     leafGroup.userData.point = point;
     return leafGroup;
   }
+  function leafOnStem(parent, stemPath, t, length, yaw, pitch = 0.16) {
+    const branch = group(parent, stemPath.getPoint(t).toArray());
+    branch.name = 'attached-leaf';
+    branch.rotation.set(0, yaw, pitch);
+    const end = [0.14, 0.035, 0];
+    curve(branch, [[0, 0, 0], [0.07, 0.012, 0], end], 0.008, palette.stem, 16);
+    const blade = leaf(branch, [end[0] + length / 2, end[1], end[2]], length, length * 0.25);
+    branch.userData.attachment = { stemPath, t, end, blade };
+    return branch;
+  }
   function foliage(model, bitten = false) {
     oval(model, palette.moss, [-0.8, 0.16, -0.12], [0.30, 0.07, 0.23]);
+    const plant = group(model);
+    const surface = bitten ? null : (u, v) => {
+      const arch = Math.sin(Math.PI * u);
+      const width = 0.62 * arch ** 0.95 * (1 + 0.24 * (0.5 - u));
+      return [(u - 0.5) * 2.42,
+        0.10 * arch - 0.065 * v * v * arch + 0.022 * Math.sin(3 * Math.PI * u) * v + 0.035 * u * u,
+        v * width + 0.035 * arch * (u - 0.5)];
+    };
+    const main = leaf(plant, [0, bitten ? 0.72 : 0.76, 0], bitten ? 2.48 : 2.42, bitten ? 0.65 : 0.62, bitten, surface);
+    main.name = bitten ? 'caterpillar-main-leaf' : 'egg-main-leaf';
+    if (!bitten) main.rotation.set(0, -0.12, 0.055);
+    // The petiole ends at the blade's basal point, not under its center.
+    const bladeBase = V(...main.userData.point(0, 0)).applyEuler(main.rotation).add(main.position);
+    const stemPoints = [[-0.8, 0.15, -0.12], [-1.08, 0.39, -0.17], bladeBase.toArray()];
+    const stem = curve(plant, stemPoints, 0.027, palette.stem, 32);
+    stem.name = bitten ? 'caterpillar-stem' : 'egg-stem';
+    main.userData.petiole = stem;
+    const stemPath = new THREE.CatmullRomCurve3(stemPoints.map(p => V(...p)));
+    leafOnStem(plant, stemPath, 0.48, 0.62, 1.7, 0.24);
     if (!bitten) {
-      const plant = group(model);
-      const surface = (u, v) => {
-        const arch = Math.sin(Math.PI * u);
-        const width = 0.62 * arch ** 0.95 * (1 + 0.24 * (0.5 - u));
-        return [(u - 0.5) * 2.42,
-          0.10 * arch - 0.065 * v * v * arch + 0.022 * Math.sin(3 * Math.PI * u) * v + 0.035 * u * u,
-          v * width + 0.035 * arch * (u - 0.5)];
-      };
-      const main = leaf(plant, [0, 0.76, 0], 2.42, 0.62, false, surface);
-      main.name = 'egg-main-leaf';
-      main.rotation.set(0, -0.12, 0.055);
-      // The petiole ends at the blade's basal point, not under its center.
-      const bladeBase = V(...surface(0, 0)).applyEuler(main.rotation).add(main.position);
-      const stemPoints = [[-0.8, 0.15, -0.12], [-1.08, 0.39, -0.17], bladeBase.toArray()];
-      const stem = curve(plant, stemPoints, 0.027, palette.stem, 32);
-      stem.name = 'egg-stem';
-      const stemPath = new THREE.CatmullRomCurve3(stemPoints.map(p => V(...p)));
-      const branch = group(plant, stemPath.getPoint(0.48).toArray());
-      branch.name = 'egg-leaf-branch';
-      branch.rotation.set(0, 1.7, 0.24);
-      curve(branch, [[0, 0, 0], [0.08, 0.025, 0], [0.18, 0.055, 0]], 0.009, palette.stem, 16);
-      const small = leaf(branch, [0.18 + 0.62 / 2, 0.055, 0], 0.62, 0.17);
-      small.name = 'egg-side-leaf';
       const blade = main.children[0];
       const uv = blade.geometry.attributes.uv;
       const colors = [];
@@ -6031,13 +6038,7 @@ function createLifecycleModels(THREE) {
       }
       blade.geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
       blade.material = mat('#ffffff', { vertexColors: true, side: THREE.DoubleSide, roughness: 0.75 });
-      return { plant, main };
     }
-    curve(model, [[-0.8, 0.15, -0.12], [-1.28, 0.45, -0.1], [-1.15, 0.70, 0]], 0.035, palette.stem);
-    const plant = group(model);
-    const main = leaf(plant, [0, 0.72, 0], 2.48, 0.65, bitten);
-    const small = leaf(model, [-0.95, 0.42, -0.38], 0.68, 0.19);
-    small.rotation.set(0.2, -0.7, 0.25);
     return { plant, main };
   }
   function eggs() {
@@ -6191,11 +6192,13 @@ function createLifecycleModels(THREE) {
   function chrysalis() {
     const model = base();
     oval(model, palette.moss, [-0.95, 0.16, -0.15], [0.3, 0.075, 0.25]);
-    curve(model, [[-0.95, 0.14, -0.15], [-1.03, 0.8, -0.15], [-0.84, 1.65, -0.12], [-0.65, 1.95, -0.05], [0.25, 2.06, 0], [1.05, 2.13, -0.04]], 0.052, palette.bark, 48);
-    curve(model, [[-0.72, 1.88, -0.07], [-0.9, 2.14, -0.3], [-1.12, 2.25, -0.4]], 0.025, palette.bark);
-    for (const [p, length, yaw] of [[[-0.98, 1.45, -0.15], 0.6, 2.5], [[0.82, 2.12, -0.04], 0.65, -0.4], [[-1.1, 2.24, -0.4], 0.48, 2.2]]) {
-      const l = leaf(model, p, length, length * 0.25); l.rotation.y = yaw; l.rotation.z = 0.15;
-    }
+    const trunk = curve(model, [[-0.95, 0.14, -0.15], [-1.03, 0.8, -0.15], [-0.84, 1.65, -0.12], [-0.65, 1.95, -0.05], [0.25, 2.06, 0], [1.05, 2.13, -0.04]], 0.052, palette.bark, 48);
+    const trunkPath = trunk.geometry.parameters.path;
+    const forkStart = trunkPath.getPoint(0.54);
+    const fork = curve(model, [forkStart.toArray(), [-0.9, 2.14, -0.3], [-1.12, 2.25, -0.4]], 0.025, palette.bark);
+    leafOnStem(model, trunkPath, 0.38, 0.60, 2.5);
+    leafOnStem(model, trunkPath, 0.92, 0.65, -0.4, -0.06);
+    leafOnStem(model, fork.geometry.parameters.path, 0.94, 0.48, 2.2);
     const hanging = group(model, [0.18, 2.04, 0]);
     oval(hanging, palette.white, [0, -0.015, 0], [0.065, 0.023, 0.05]);
     rod(hanging, [0, 0, 0], [0, -0.16, 0], 0.018, 0.027, palette.dark);
@@ -6236,11 +6239,7 @@ function createLifecycleModels(THREE) {
       oval(flowerStem, palette.gold, [0.03 + Math.cos(a) * r, 0.634, Math.sin(a) * r], [0.008, 0.012, 0.008]);
     }
     for (const [t, yaw, length] of [[0.2, -0.45, 0.48], [0.42, Math.PI + 0.55, 0.38]]) {
-      const branch = group(flowerStem, stemPath.getPoint(t).toArray());
-      branch.name = 'flower-leaf-branch';
-      branch.rotation.set(0, yaw, 0.16);
-      curve(branch, [[0, 0, 0], [0.06, 0.015, 0], [0.12, 0.025, 0]], 0.008, palette.stem, 12);
-      leaf(branch, [0.12 + length / 2, 0.025, 0], length, length * 0.25);
+      leafOnStem(flowerStem, stemPath, t, length, yaw);
     }
     // Keep the flower in front of the complete hindwing sweep, including hover motion.
     const insect = group(model, [0, 1.18, -0.38]);
