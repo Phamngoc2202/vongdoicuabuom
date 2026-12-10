@@ -60,10 +60,10 @@ export function createLifecycleModels(THREE) {
     mesh(model, geometry(new THREE.CylinderGeometry(1.45, 1.48, 0.065, 96)), palette.plinth, [0, 0.09, 0]);
     return model;
   }
-  function leaf(parent, position, length = 2.45, width = 0.65, bitten = false) {
+  function leaf(parent, position, length = 2.45, width = 0.65, bitten = false, surface = null) {
     const leafGroup = group(parent, position);
     const positions = [], uvs = [], indices = [];
-    const point = (u, v) => {
+    const point = surface || ((u, v) => {
       const edge = Math.sin(Math.PI * u) ** 0.8;
       let w = width * edge;
       if (bitten && v > 0) {
@@ -72,7 +72,7 @@ export function createLifecycleModels(THREE) {
         w *= 1 - bites * v * v;
       }
       return [(u - 0.5) * length, 0.10 * Math.sin(Math.PI * u) - 0.07 * v * v * edge, v * w];
-    };
+    });
     for (let i = 0; i <= 48; i++) {
       for (let j = 0; j <= 12; j++) {
         positions.push(...point(i / 48, j / 6 - 1));
@@ -89,11 +89,16 @@ export function createLifecycleModels(THREE) {
     g.setIndex(indices); g.computeVertexNormals();
     mesh(leafGroup, g, palette.leaf);
     const raised = (u, v) => { const p = point(u, v); p[1] += 0.009; return p; };
-    curve(leafGroup, [0, 0.25, 0.5, 0.75, 1].map(u => raised(u, 0)), 0.012, palette.vein);
+    const veinScale = Math.max(0.35, length / 2.45);
+    curve(leafGroup, Array.from({ length: 33 }, (_, i) => raised(i / 32, 0)), 0.009 * veinScale, palette.vein, 32);
     for (let i = 1; i <= 6; i++) {
       const u = i / 8;
       for (const side of [-1, 1]) {
-        curve(leafGroup, [raised(u, 0), raised(u + 0.06, side * 0.46), raised(Math.min(0.98, u + 0.15), side * 0.93)], 0.004, palette.vein, 12);
+        const points = Array.from({ length: 13 }, (_, j) => {
+          const t = j / 12;
+          return raised(u + 0.15 * t * t, side * 0.93 * t);
+        });
+        curve(leafGroup, points, 0.003 * veinScale, palette.vein, 16);
       }
     }
     leafGroup.userData.point = point;
@@ -101,6 +106,42 @@ export function createLifecycleModels(THREE) {
   }
   function foliage(model, bitten = false) {
     oval(model, palette.moss, [-0.8, 0.16, -0.12], [0.30, 0.07, 0.23]);
+    if (!bitten) {
+      const plant = group(model);
+      const surface = (u, v) => {
+        const arch = Math.sin(Math.PI * u);
+        const width = 0.62 * arch ** 0.95 * (1 + 0.24 * (0.5 - u));
+        return [(u - 0.5) * 2.42,
+          0.10 * arch - 0.065 * v * v * arch + 0.022 * Math.sin(3 * Math.PI * u) * v + 0.035 * u * u,
+          v * width + 0.035 * arch * (u - 0.5)];
+      };
+      const main = leaf(plant, [0, 0.76, 0], 2.42, 0.62, false, surface);
+      main.name = 'egg-main-leaf';
+      main.rotation.set(0, -0.12, 0.055);
+      // The petiole ends at the blade's basal point, not under its center.
+      const bladeBase = V(...surface(0, 0)).applyEuler(main.rotation).add(main.position);
+      const stemPoints = [[-0.8, 0.15, -0.12], [-1.08, 0.39, -0.17], bladeBase.toArray()];
+      const stem = curve(plant, stemPoints, 0.027, palette.stem, 32);
+      stem.name = 'egg-stem';
+      const stemPath = new THREE.CatmullRomCurve3(stemPoints.map(p => V(...p)));
+      const branch = group(plant, stemPath.getPoint(0.48).toArray());
+      branch.name = 'egg-leaf-branch';
+      branch.rotation.set(0, 1.7, 0.24);
+      curve(branch, [[0, 0, 0], [0.08, 0.025, 0], [0.18, 0.055, 0]], 0.009, palette.stem, 16);
+      const small = leaf(branch, [0.18 + 0.62 / 2, 0.055, 0], 0.62, 0.17);
+      small.name = 'egg-side-leaf';
+      const blade = main.children[0];
+      const uv = blade.geometry.attributes.uv;
+      const colors = [];
+      for (let i = 0; i < uv.count; i++) {
+        const shade = 0.25 + uv.getX(i) * 0.35 + Math.abs(uv.getY(i) - 0.5) * 0.2;
+        const color = new THREE.Color('#39743b').lerp(new THREE.Color('#81a84d'), shade);
+        colors.push(color.r, color.g, color.b);
+      }
+      blade.geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+      blade.material = mat('#ffffff', { vertexColors: true, side: THREE.DoubleSide, roughness: 0.75 });
+      return { plant, main };
+    }
     curve(model, [[-0.8, 0.15, -0.12], [-1.28, 0.45, -0.1], [-1.15, 0.70, 0]], 0.035, palette.stem);
     const plant = group(model);
     const main = leaf(plant, [0, 0.72, 0], 2.48, 0.65, bitten);
